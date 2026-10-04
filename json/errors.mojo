@@ -1,4 +1,5 @@
 from std.collections import List
+from .cpu.validate import is_valid_utf8
 
 # Parse error formatting.
 #
@@ -114,6 +115,13 @@ def format_error_context(
         out.append(UInt8(ord(".")))
         out.append(UInt8(ord(".")))
 
+    # The window may cut a character in half, or the document may not be
+    # UTF-8 at all -- often the very error being reported. A `String` must
+    # hold valid UTF-8, so then every non-ASCII byte is shown as `?`.
+    if not is_valid_utf8(Span(out)):
+        for i in range(len(out)):
+            if out[i] >= UInt8(0x80):
+                out[i] = UInt8(ord("?"))
     return String(unsafe_from_utf8=out^)
 
 
