@@ -460,6 +460,17 @@ struct JsonReader[origin: ImmOrigin](Movable):
         return (bounds[0], bounds[1], (bounds[2] & STR_ESCAPE) != 0)
 
     @always_inline
+    def read_string_span(mut self) raises -> KeySpan:
+        """Consume a string value, validated, without materializing it.
+
+        The value counterpart of `read_key`: a caller that copies the bytes
+        somewhere else -- a column builder -- does not need a `String`
+        built first. `key_text` expands a span that holds escapes.
+        """
+        var bounds = self._string_bounds()
+        return KeySpan(bounds[0], bounds[1], bounds[2] & STR_ESCAPE != 0)
+
+    @always_inline
     def read_key(mut self) raises -> KeySpan:
         """Consume an object key and its colon, without materializing it.
 
