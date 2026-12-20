@@ -1384,3 +1384,98 @@ def to_decimal(value: Float64) -> Tuple[UInt64, Int]:
         else:
             sig = s + 1
     return _strip_trailing_zeros(sig, k)
+
+
+# --- Float32 and Float16 ---------------------------------------------
+#
+# The same algorithm at a narrower precision, as Giulietti's
+# `FloatToDecimal`: one 63-bit cached power (`g1 + 1`) and a 64-bit
+# product are exact enough for significands of 24 bits or fewer, so the
+# narrow types share it. Widening to `Float64` first would print the
+# digits of the double, `0.10000000149011612` for `Float32(0.1)`.
+
+
+@always_inline
+def _rop_narrow(g: UInt64, cp: UInt64) -> UInt64:
+    """Rounded-to-odd product `cp * g / 2^95` for a 63-bit `g`."""
+    var x1 = UInt64((UInt128(g) * UInt128(cp)) >> 64)
+    return (x1 >> 31) | (((x1 & 0xFFFFFFFF) + 0xFFFFFFFF) >> 32)
+
+
+@always_inline
+def to_decimal_narrow[dtype: DType](value: Scalar[dtype]) -> Tuple[UInt64, Int]:
+    """Exact shortest round-trip `(significand, exponent)` for finite
+    `value > 0` of a `Float32` or a `Float16`.
+
+    The shortest decimal that reads back as the same `dtype` value, not as
+    the same `Float64`: `Float32(0.1)` is `(1, -1)`. No trailing decimal
+    zeros in `significand` (at most 9 decimal digits).
+    """
+    comptime assert (
+        dtype == DType.float32 or dtype == DType.float16
+    ), "to_decimal_narrow takes Float32 or Float16"
+    comptime is32 = dtype == DType.float32
+    # Significand bits, the implicit one included.
+    comptime P = 24 if is32 else 11
+    # The exponent of the smallest subnormal.
+    comptime Q_MIN = -149 if is32 else -24
+    comptime C_MIN = UInt64(1) << UInt64(P - 1)
+
+    var bits: UInt64
+    comptime if is32:
+        bits = UInt64(bitcast[DType.uint32](value))
+    else:
+        bits = UInt64(bitcast[DType.uint16](value))
+    var t = bits & (C_MIN - 1)
+    var bq = Int(bits >> UInt64(P - 1))
+
+    var c: UInt64
+    var q: Int
+    if bq != 0:
+        c = C_MIN | t
+        q = Q_MIN - 1 + bq
+    else:
+        c = t
+        q = Q_MIN
+
+    var out = c & 1
+    var cb = c << 2
+    var cbr = cb + 2
+    var cbl: UInt64
+    var k: Int
+    if c != C_MIN or q == Q_MIN:
+        cbl = cb - 2
+        k = _floor_log10_pow2(q)
+    else:
+        cbl = cb - 1
+        k = _floor_log10_pow2_minus_log10_4_over_3(q)
+
+    var h = UInt64(q + _floor_log2_pow10(-k) + 33)
+    ref tbl = global_constant[_G_TABLE]()
+    var g = tbl[(-k - _K_MIN) * 2] + 1
+
+    var vb = _rop_narrow(g, cb << h)
+    var vbl = _rop_narrow(g, cbl << h)
+    var vbr = _rop_narrow(g, cbr << h)
+
+    # The rounding interval is under ten units of `s` wide, so it holds at
+    # most one multiple of ten: `sp10` or `tp10`, one digit shorter. Java
+    # tries them from `s >= 100` and gives a subnormal at least two digits;
+    # trying them from `s >= 10` keeps a subnormal's digits shortest too.
+    var s = vb >> 2
+    if s >= 10:
+        var sp10 = 10 * (s // 10)
+        var tp10 = sp10 + 10
+        var up_in = vbl + out <= sp10 << 2
+        var wp_in = (tp10 << 2) + out <= vbr
+        if up_in != wp_in:
+            return _strip_trailing_zeros(sp10 if up_in else tp10, k)
+    var t1 = s + 1
+    var u_in = vbl + out <= s << 2
+    var w_in = (t1 << 2) + out <= vbr
+    if u_in != w_in:
+        return _strip_trailing_zeros(s if u_in else t1, k)
+    var mid = (s + t1) << 1
+    if vb < mid or (vb == mid and (s & 1) == 0):
+        return _strip_trailing_zeros(s, k)
+    return _strip_trailing_zeros(t1, k)

@@ -881,6 +881,16 @@ def test_serialize_list_of_float64() raises:
     print("  test_serialize_list_of_float64 passed")
 
 
+def test_serialize_float32_with_its_own_digits() raises:
+    """A `Float32` field prints the shortest digits of the `Float32`,
+    not of the `Float64` it widens to."""
+    var v = FloatLists(List[Float64](), Float32(0.1), 0.1)
+    assert_equal(serialize_json(v), '{"samples":[],"ratio":0.1,"reading":0.1}')
+    var back = deserialize_json[FloatLists](serialize_json(v))
+    assert_equal(back.ratio, Float32(0.1))
+    print("  test_serialize_float32_with_its_own_digits passed")
+
+
 def test_round_trip_list_of_float64() raises:
     """The same shape survives a round trip through the reader."""
     var v = FloatLists(List[Float64](), Float32(0.25), 3.5)
@@ -1457,6 +1467,7 @@ def main() raises:
     test_deserialize_list_of_structs()
     test_error_inside_a_list_names_the_element()
     test_serialize_list_of_float64()
+    test_serialize_float32_with_its_own_digits()
     test_round_trip_list_of_float64()
     test_zero_copy_views_and_writeable()
     test_validated_raw_views()

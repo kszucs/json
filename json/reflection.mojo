@@ -389,7 +389,11 @@ __extension SIMD(_JsonEmit):
         spelling for -- becomes an array of its lanes.
         """
         comptime if Self.length == 1:
-            comptime if Self.dtype.is_floating_point():
+            comptime if Self.dtype == DType.float32:
+                w.write_float32(rebind[Float32](self[0]))
+            elif Self.dtype == DType.float16:
+                w.write_float16(rebind[Float16](self[0]))
+            elif Self.dtype.is_floating_point():
                 w.write_float(Float64(self[0]))
             elif Self.dtype.is_signed():
                 w.write_int(Int64(self[0]))
@@ -400,7 +404,11 @@ __extension SIMD(_JsonEmit):
             comptime for lane in range(Self.length):
                 comptime if lane > 0:
                     w.write_byte(UInt8(0x2C))
-                comptime if Self.dtype.is_floating_point():
+                comptime if Self.dtype == DType.float32:
+                    w.write_float32(rebind[Float32](self[lane]))
+                elif Self.dtype == DType.float16:
+                    w.write_float16(rebind[Float16](self[lane]))
+                elif Self.dtype.is_floating_point():
                     w.write_float(Float64(self[lane]))
                 elif Self.dtype.is_signed():
                     w.write_int(Int64(self[lane]))
@@ -1113,7 +1121,7 @@ def _ser_into[T: AnyType](mut w: JsonWriter, value: T) raises:
     elif T == UInt:
         w.write_uint(UInt64(rebind[UInt](value)))
     elif T == Float32:
-        w.write_float(Float64(rebind[Float32](value)))
+        w.write_float32(rebind[Float32](value))
     elif T == Int16:
         w.write_int(Int64(rebind[Int16](value)))
     elif T == Int8:
@@ -1180,7 +1188,7 @@ def _ser_scalar_unchecked[T: AnyType](mut w: JsonWriter, value: T):
     elif T == UInt:
         w._write_uint_unchecked(UInt64(rebind[UInt](value)))
     elif T == Float32:
-        w._write_float_unchecked(Float64(rebind[Float32](value)))
+        w._write_float32_unchecked(rebind[Float32](value))
     elif T == Int16:
         w._write_int_unchecked(Int64(rebind[Int16](value)))
     elif T == Int8:

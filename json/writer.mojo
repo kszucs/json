@@ -35,7 +35,7 @@ from std.memory.unsafe import pack_bits
 from std.sys.info import simd_width_of
 from std.utils.numerics import isfinite
 
-from .dtoa import to_decimal
+from .dtoa import to_decimal, to_decimal_narrow
 
 
 comptime _SCAN_W = simd_width_of[DType.uint8]()
@@ -190,28 +190,46 @@ def _write_uint_at[
 
 
 def _format_finite_float[
-    o: MutOrigin
-](base: Pointer[UInt8, o], v: Float64) -> Int:
+    dtype: DType, o: MutOrigin
+](base: Pointer[UInt8, o], v: Scalar[dtype]) -> Int:
     """Format finite `v` into `base[0..39]`, returning bytes written.
+
+    The digits are the shortest that read back as the same `dtype` value,
+    so a `Float32` prints its own digits rather than its double's.
 
     Kept as a free function taking only `(dst, v)` so callers never spill
     the 104-byte `JsonWriter` state across the call boundary.
     """
-    var bits = bitcast[DType.uint64](v)
+    comptime assert (
+        dtype == DType.float64
+        or dtype == DType.float32
+        or dtype == DType.float16
+    ), "_format_finite_float takes Float64, Float32 or Float16"
+    comptime U = DType.uint64 if dtype == DType.float64 else (
+        DType.uint32 if dtype == DType.float32 else DType.uint16
+    )
+    comptime SIGN = Scalar[U](1) << Scalar[U](
+        63 if dtype == DType.float64 else (31 if dtype == DType.float32 else 15)
+    )
+    var bits = bitcast[U](v)
     var off = 0
-    if (bits >> 63) != 0:
+    if (bits & SIGN) != 0:
         base[] = UInt8(0x2D)
         off = 1
-    var magnitude = bitcast[DType.float64](bits & (UInt64.max >> 1))
+    var magnitude = bitcast[dtype](bits & ~SIGN)
     var dst = base.unsafe_offset(off)
 
-    if magnitude == 0.0:
+    if magnitude == 0:
         dst[] = UInt8(0x30)
         dst.unsafe_offset(1)[] = UInt8(0x2E)
         dst.unsafe_offset(2)[] = UInt8(0x30)
         return off + 3
 
-    var dec = to_decimal(magnitude)
+    var dec: Tuple[UInt64, Int]
+    comptime if dtype == DType.float64:
+        dec = to_decimal(rebind[Float64](magnitude))
+    else:
+        dec = to_decimal_narrow(magnitude)
     var sig = dec[0]
     var exponent = dec[1]
     var count = _int_digits(sig)
@@ -536,6 +554,17 @@ struct JsonWriter(Movable):
         )
 
     @always_inline
+    def _write_float32_unchecked(mut self, v: Float32):
+        """`write_float32` without capacity check. Caller ensures >= 40
+        bytes."""
+        if not isfinite(v):
+            self._write_null_unchecked()
+            return
+        self.pos += _format_finite_float(
+            self.buf.unsafe_ptr().unsafe_offset(self.pos), v
+        )
+
+    @always_inline
     def write_null(mut self):
         self.write_comptime_bytes["null"]()
 
@@ -605,6 +634,36 @@ struct JsonWriter(Movable):
             return
         # 40 bytes covers sign + up to 17 digits + '.' + 16-byte SIMD shift
         # headroom or scientific exponent, so the formatter writes unchecked.
+        self.ensure(40)
+        self.pos += _format_finite_float(
+            self.buf.unsafe_ptr().unsafe_offset(self.pos), v
+        )
+
+    @always_inline
+    def write_float32(mut self, v: Float32):
+        """A `Float32` as the shortest decimal that reads back as itself.
+
+        `write_float(Float64(v))` would print the digits of the widened
+        double: `0.10000000149011612` for `Float32(0.1)`, not `0.1`. The
+        layout is `write_float`'s. A non-finite value writes `null`.
+        """
+        if not isfinite(v):
+            self.write_null()
+            return
+        self.ensure(40)
+        self.pos += _format_finite_float(
+            self.buf.unsafe_ptr().unsafe_offset(self.pos), v
+        )
+
+    @always_inline
+    def write_float16(mut self, v: Float16):
+        """A `Float16` as the shortest decimal that reads back as itself.
+
+        See `write_float32`. A non-finite value writes `null`.
+        """
+        if not isfinite(v):
+            self.write_null()
+            return
         self.ensure(40)
         self.pos += _format_finite_float(
             self.buf.unsafe_ptr().unsafe_offset(self.pos), v

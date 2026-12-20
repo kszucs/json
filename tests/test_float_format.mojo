@@ -28,8 +28,20 @@ def _render(v: Float64) raises -> String:
 
 def _render_f32(v: Float32) raises -> String:
     var w = JsonWriter(capacity=64)
-    w.write_float(Float64(v))
+    w.write_float32(v)
     return w^.finish_string()
+
+
+def _render_f16(v: Float16) raises -> String:
+    var w = JsonWriter(capacity=64)
+    w.write_float16(v)
+    return w^.finish_string()
+
+
+def _reference_f32(var text: String) -> Float32:
+    """A correctly rounded `Float32` reading of `text`."""
+    _ = text.as_c_string_span()
+    return external_call["strtof", Float32](text.unsafe_ptr(), Int(0))
 
 
 def _reference(var text: String) -> Float64:
@@ -101,6 +113,43 @@ def test_round_trips_the_known_stdlib_failures() raises:
         var value = bitcast[DType.float64](failing[i])
         assert_equal(_reference(_render(value)), value)
     print("  test_round_trips_the_known_stdlib_failures passed")
+
+
+def test_float32_round_trips_with_its_own_digits() raises:
+    """Every finite `Float32` reads back as itself, as a `Float32`, from
+    the digits of the float rather than of its double."""
+    var failures = 0
+    var checked = 0
+    for _ in range(300000):
+        var bits = UInt32(random_ui64(0, UInt64(UInt32.max)))
+        if (bits >> 23) & 0xFF == 0xFF:
+            continue
+        var value = bitcast[DType.float32](bits)
+        checked += 1
+        var text = _render_f32(value)
+        if _reference_f32(text) != value:
+            failures += 1
+            if failures < 4:
+                print("    mismatch:", text, "for bits", hex(bits))
+    assert_equal(failures, 0)
+    assert_true(checked > 250000)
+    assert_equal(_render_f32(Float32(0.1)), "0.1")
+    assert_equal(_render_f32(Float32(-2.5)), "-2.5")
+    assert_equal(_render_f32(Float32(3.4028235e38)), "3.4028235e+38")
+    assert_equal(_render_f32(Float32(1.4e-45)), "1e-45")
+    assert_equal(_render_f32(Float32(100.0)), "100.0")
+    print("  test_float32_round_trips_with_its_own_digits passed")
+
+
+def test_float16_round_trips_with_its_own_digits() raises:
+    """Every finite `Float16` reads back as itself."""
+    for b in range(0, 0x7C00):
+        var value = bitcast[DType.float16](UInt16(b))
+        var text = _render_f16(value)
+        assert_equal(Float16(_reference_f32(text)), value, text)
+    assert_equal(_render_f16(Float16(0.1)), "0.1")
+    assert_equal(_render_f16(Float16(65504.0)), "65500.0")
+    print("  test_float16_round_trips_with_its_own_digits passed")
 
 
 # ===================================================================
@@ -201,6 +250,8 @@ def main() raises:
     test_round_trips_over_the_double_range()
     test_round_trips_on_ordinary_decimals()
     test_round_trips_the_known_stdlib_failures()
+    test_float32_round_trips_with_its_own_digits()
+    test_float16_round_trips_with_its_own_digits()
     print()
 
     print("Layout:")
