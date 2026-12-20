@@ -16,8 +16,8 @@
 #      build, which a stale build cache or a pre-release Mojo nightly can
 #      break in ways unrelated to json's own source.
 # Source distribution sidesteps both: the .conda has zero ABI-locked
-# binary content from Mojo, only the source files plus the simdjson FFI
-# shared object. The ``run: mojo == ...`` pin in the requirements still
+# binary content from Mojo, only the source files (no simdjson FFI shared
+# object). The ``run: mojo == ...`` pin in the requirements still
 # tells solvers which compiler to install — the difference is the lock
 # now lives where it's easy to update (a one-line bump in this recipe),
 # not embedded in a binary blob.
