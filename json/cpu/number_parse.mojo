@@ -114,14 +114,21 @@ def _is_digit(c: UInt8) -> Bool:
 # ---------------------------------------------------------------------------
 
 
-def _strtod(bytes: Span[UInt8, _], start: Int, end: Int) -> Float64:
-    """Correctly rounded conversion of an already-validated token.
+def _strto[
+    dtype: DType
+](bytes: Span[UInt8, _], start: Int, end: Int) -> Scalar[dtype]:
+    """Correctly rounded conversion of an already-validated token, by
+    `strtod` for `Float64` and `strtof` for `Float32`.
 
     The token is NUL-terminated in a stack buffer so the common case
     does not allocate. `strtod` reads the decimal point from the
     locale; nothing in this library calls `setlocale`, so the C locale
     applies and the separator is `.` as JSON requires.
     """
+    comptime assert (
+        dtype == DType.float64 or dtype == DType.float32
+    ), "_strto converts to float64 or float32"
+    comptime function = "strtod" if dtype == DType.float64 else "strtof"
     var n = end - start
     if n < _STRTOD_BUFFER:
         var buffer = Array[UInt8, _STRTOD_BUFFER](uninitialized=True)
@@ -131,13 +138,15 @@ def _strtod(bytes: Span[UInt8, _], start: Int, end: Int) -> Float64:
             count=n,
         )
         buffer[n] = 0
-        return external_call["strtod", Float64](buffer.unsafe_ptr(), Int(0))
+        return external_call[function, Scalar[dtype]](
+            buffer.unsafe_ptr(), Int(0)
+        )
     var text = String(unsafe_from_utf8=bytes[start:end])
     # `as_c_string_span` is what appends the nul terminator `strtod` needs.
     # Its `.ptr()` does not compile on Mojo 1.2 ("recursive reference to
     # declaration 'CStringSpan.ptr'"), so read the bytes through the string.
     _ = text.as_c_string_span()
-    return external_call["strtod", Float64](text.unsafe_ptr(), Int(0))
+    return external_call[function, Scalar[dtype]](text.unsafe_ptr(), Int(0))
 
 
 @always_inline
@@ -224,10 +233,10 @@ def _to_float(
         if el[1]:
             value = el[0]
         else:
-            value = _strtod(bytes, start, end)
+            value = _strto[DType.float64](bytes, start, end)
     else:
         # `strtod` reads the sign off the token itself.
-        value = _strtod(bytes, start, end)
+        value = _strto[DType.float64](bytes, start, end)
     if isinf(value):
         raise Error("number out of range")
     return value
@@ -408,18 +417,195 @@ def scan_number(
 # ---------------------------------------------------------------------------
 
 
-def parse_float_span(
-    bytes: Span[UInt8, _], start: Int, limit: Int
-) raises -> Tuple[Float64, Int]:
-    """Read one number as a `Float64`. Returns (value, end offset)."""
+def parse_float_span[
+    dtype: DType = DType.float64
+](bytes: Span[UInt8, _], start: Int, limit: Int) raises -> Tuple[
+    Scalar[dtype], Int
+]:
+    """Read one number as a float of `dtype`, rounded once from the
+    decimal. Returns (value, end offset).
+
+    A `Float32` or `Float16` is not the `Float64` cast down: that rounds
+    twice, and `1.0000001788139343` would read as `0x3f800002` rather
+    than `0x3f800001`. See `_narrow`.
+
+    Raises:
+        If the token is not a number, or its value overflows `dtype`.
+    """
+    comptime assert (
+        dtype == DType.float64
+        or dtype == DType.float32
+        or dtype == DType.float16
+    ), "parse_float_span reads float64, float32 or float16"
     var token = scan_number(bytes, start, limit)
     if token.kind == NUM_INVALID:
         raise Error("invalid number")
+    var value: Float64
     if token.kind == NUM_FLOAT:
-        return (token.float_value, token.end)
-    if token.kind == NUM_UINT:
-        return (Float64(token.uint_value), token.end)
-    return (Float64(token.int_value), token.end)
+        value = token.float_value
+    elif token.kind == NUM_UINT:
+        value = Float64(token.uint_value)
+    else:
+        value = Float64(token.int_value)
+    comptime if dtype == DType.float64:
+        return (rebind[Scalar[dtype]](value), token.end)
+    else:
+        var narrow = _narrow[dtype](value, bytes, start, token.end)
+        if isinf(narrow):
+            raise Error("number out of range")
+        return (narrow, token.end)
+
+
+def _narrow[
+    dtype: DType
+](value: Float64, bytes: Span[UInt8, _], start: Int, end: Int) -> Scalar[dtype]:
+    """The token `bytes[start:end]`, whose correctly rounded `Float64` is
+    `value`, rounded once to `dtype`.
+
+    Casting `value` rounds a second time, which can pick the other
+    neighbour only when `value` sits exactly on the midpoint between two
+    `dtype` values, or below `dtype`'s smallest normal, where the
+    midpoint's bit moves with the exponent. Those re-read the token.
+    """
+    comptime mantissa = 23 if dtype == DType.float32 else 10
+    comptime min_normal_exponent = -126 if dtype == DType.float32 else -14
+    comptime min_normal = UInt64(1023 + min_normal_exponent) << 52
+    comptime half = UInt64(1) << UInt64(52 - mantissa - 1)
+    comptime mask = (half << 1) - 1
+    var bits = bitcast[DType.uint64](value)
+    var magnitude = bits & ~(UInt64(1) << 63)
+    var subnormal = magnitude != 0 and magnitude < min_normal
+    if not subnormal and (bits & mask) != half:
+        return value.cast[dtype]()
+    var single = _strto[DType.float32](bytes, start, end)
+    comptime if dtype == DType.float32:
+        return rebind[Scalar[dtype]](single)
+    else:
+        return rebind[Scalar[dtype]](_half_of(single, bytes, start, end))
+
+
+def _half_of(
+    single: Float32, bytes: Span[UInt8, _], start: Int, end: Int
+) -> Float16:
+    """The token, whose correctly rounded `Float32` is `single`, rounded
+    once to `Float16`.
+
+    Rounding `single` again is exact unless `single` is itself a midpoint
+    between two `Float16` values; then the token is compared with that
+    midpoint exactly.
+    """
+    var nearest = single.cast[DType.float16]()
+    var nearest_magnitude = _half_magnitude(nearest)
+    var magnitude = abs(single)
+    if nearest_magnitude == magnitude or magnitude > 65536:
+        return nearest
+    var nearest_bits = bitcast[DType.uint16](nearest) & 0x7FFF
+    var other_bits = (
+        nearest_bits + 1 if nearest_magnitude < magnitude else nearest_bits - 1
+    )
+    var other = bitcast[DType.float16](
+        other_bits | (bitcast[DType.uint16](nearest) & 0x8000)
+    )
+    var midpoint = (nearest_magnitude + _half_magnitude(other)) / 2
+    if magnitude != midpoint:
+        return nearest
+    var side = _compare_with(bytes, start, end, midpoint)
+    if side == 0:
+        # A tie, which the cast broke to even.
+        return nearest
+    var upper = side > 0
+    if upper == (nearest_magnitude > midpoint):
+        return nearest
+    return other
+
+
+def _half_magnitude(value: Float16) -> Float32:
+    """`|value|` as a `Float32`, with infinity standing for 2^16, the value
+    the next binade would start at: what rounding to infinity compares
+    against."""
+    if isinf(value):
+        return Float32(65536.0)
+    return abs(value.cast[DType.float32]())
+
+
+def _compare_with(
+    bytes: Span[UInt8, _], start: Int, end: Int, midpoint: Float32
+) -> Int:
+    """The sign of `|token| - midpoint`, computed exactly in decimal.
+
+    `midpoint` lies between two `Float16` values, so it is `k * 2^e` with
+    `k` under 2^12 and `e` in [-25, 5]: its exact decimal expansion fits a
+    `UInt128` significand.
+    """
+    # The midpoint's exact decimal digits and its decimal exponent: the
+    # value is 0.DIGITS * 10^point.
+    var mid_bits = bitcast[DType.uint32](midpoint)
+    var k = UInt128((mid_bits & 0x7FFFFF) | 0x800000)
+    var e = Int((mid_bits >> 23) & 0xFF) - 127 - 23
+    while (k & 1) == 0 and e < 0:
+        k >>= 1
+        e += 1
+    var places = 0
+    if e >= 0:
+        k <<= UInt128(e)
+    else:
+        for _ in range(-e):
+            k *= 5
+        places = -e
+    var mid_digits = String(k)
+    var mid_point = mid_digits.byte_length() - places
+
+    # The token's significant digits and decimal exponent, the same way.
+    var digits = List[UInt8]()
+    var point = 0
+    var leading = True
+    var i = start
+    if bytes[i] == UInt8(ord("-")):
+        i += 1
+    var in_fraction = False
+    while i < end:
+        var c = bytes[i]
+        if c == UInt8(ord(".")):
+            in_fraction = True
+        elif _is_digit(c):
+            if leading and c == UInt8(ord("0")):
+                if in_fraction:
+                    point -= 1
+            else:
+                leading = False
+                digits.append(c)
+                if not in_fraction:
+                    point += 1
+        else:
+            break
+        i += 1
+    if i < end:
+        # The exponent, saturated: past it the comparison is decided.
+        i += 1
+        var negative = False
+        if bytes[i] == UInt8(ord("-")) or bytes[i] == UInt8(ord("+")):
+            negative = bytes[i] == UInt8(ord("-"))
+            i += 1
+        var exponent = 0
+        while i < end:
+            if exponent < _MAX_EXP:
+                exponent = exponent * 10 + Int(bytes[i] - UInt8(ord("0")))
+            i += 1
+        point += -exponent if negative else exponent
+    while len(digits) > 0 and digits[len(digits) - 1] == UInt8(ord("0")):
+        _ = digits.pop()
+    if len(digits) == 0:
+        return -1
+    if point != mid_point:
+        return 1 if point > mid_point else -1
+    var mid = mid_digits.as_bytes()
+    var n = max(len(digits), len(mid))
+    for j in range(n):
+        var a = digits[j] if j < len(digits) else UInt8(ord("0"))
+        var b = mid[j] if j < len(mid) else UInt8(ord("0"))
+        if a != b:
+            return 1 if a > b else -1
+    return 0
 
 
 def parse_int_checked[

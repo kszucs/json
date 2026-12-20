@@ -728,10 +728,14 @@ struct JsonReader[origin: ImmOrigin](Movable):
 
     @always_inline
     def read_float[dtype: DType](mut self) raises -> Scalar[dtype]:
+        """The number here as a `Float64`, `Float32` or `Float16`, rounded
+        once from its decimal digits."""
         self.skip_ws()
-        var parsed = parse_float_span(self.data, self.pos, len(self.data))
+        var parsed = parse_float_span[dtype](
+            self.data, self.pos, len(self.data)
+        )
         self.pos = parsed[1]
-        return Scalar[dtype](parsed[0])
+        return parsed[0]
 
     # --- skipping ----------------------------------------------------
 

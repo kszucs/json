@@ -14,6 +14,7 @@ from std.ffi import external_call
 from std.memory import bitcast
 from std.random import random_float64, random_ui64
 from std.testing import assert_equal, assert_raises, assert_true
+from std.utils.numerics import isinf
 
 from json.cpu.number_parse import (
     NUM_ERR_GRAMMAR,
@@ -42,6 +43,27 @@ def _reference(var text: String) -> Float64:
     # declaration 'CStringSpan.ptr'"), so read the bytes through the string.
     _ = text.as_c_string_span()
     return external_call["strtod", Float64](text.unsafe_ptr(), Int(0))
+
+
+def _reference_f32(var text: String) -> Float32:
+    """A correctly rounded `Float32` reading of `text`: `strtof` rounds the
+    decimal once, where reading a `Float64` and casting rounds twice."""
+    _ = text.as_c_string_span()
+    return external_call["strtof", Float32](text.unsafe_ptr(), Int(0))
+
+
+def _float32_of(text: String) raises -> Float32:
+    return parse_float_span[DType.float32](
+        text.as_bytes(), 0, text.byte_length()
+    )[0]
+
+
+def _float16_bits(text: String) raises -> UInt16:
+    return bitcast[DType.uint16](
+        parse_float_span[DType.float16](text.as_bytes(), 0, text.byte_length())[
+            0
+        ]
+    )
 
 
 def _scan(text: String) raises -> Tuple[UInt8, Int, Int64, UInt64, Float64]:
@@ -314,6 +336,115 @@ def test_written_decimals_read_back() raises:
 # ===================================================================
 
 
+def test_float32_is_rounded_once() raises:
+    """A `Float32` is the decimal rounded once, not its `Float64` cast.
+
+    Both inputs read as a `Float64` that sits exactly on a midpoint between
+    two `Float32` values, which a cast then breaks to even: the wrong way.
+    """
+    assert_equal(
+        bitcast[DType.uint32](_float32_of("1.0000001788139343")),
+        UInt32(0x3F800001),
+    )
+    # Below the midpoint between FLT_MAX and 2^128: FLT_MAX, not infinity.
+    assert_equal(
+        bitcast[DType.uint32](_float32_of("3.4028235677973366e38")),
+        UInt32(0x7F7FFFFF),
+    )
+    with assert_raises(contains="out of range"):
+        _ = _float32_of("3.4028235677973367e38")
+    with assert_raises(contains="out of range"):
+        _ = _float32_of("1e39")
+    assert_equal(_float32_of("1e-50"), Float32(0.0))
+    print("  test_float32_is_rounded_once passed")
+
+
+def test_float32_matches_reference_near_midpoints() raises:
+    """Differential check against `strtof` on the hard inputs: the
+    shortest `Float64` text of a midpoint between two random `Float32`
+    neighbours, which lands on that midpoint when read as a `Float64`, and
+    random `Float64` text, which mostly does not."""
+    var mismatches = 0
+    var checked = 0
+    for _ in range(200000):
+        var bits = UInt32(random_ui64(0, UInt64(0x7F7FFFFE)))
+        var low = Float64(bitcast[DType.float32](bits))
+        var high = Float64(bitcast[DType.float32](bits + 1))
+        for text in [
+            String((low + high) / 2),
+            String(bitcast[DType.float64](random_ui64(0, 0x47EFFFFFFFFFFFFF))),
+        ]:
+            var expected = _reference_f32(text)
+            if isinf(expected):
+                continue
+            checked += 1
+            if _float32_of(text) != expected:
+                mismatches += 1
+                if mismatches < 4:
+                    print("    mismatch:", text, "->", _float32_of(text))
+    assert_equal(mismatches, 0)
+    assert_true(checked > 300000)
+    print("  test_float32_matches_reference_near_midpoints passed")
+
+
+def test_float16_is_rounded_once() raises:
+    """A `Float16` is the decimal rounded once, ties to even.
+
+    Each midpoint between two `Float16` values, written out exactly, then
+    a hair above and below it, past what `Float64` or `Float32` resolve.
+    The expected bits are exact rational rounding.
+    """
+    var cases: List[Tuple[String, UInt16]] = [
+        ("1.00048828125", 0x3C00),
+        ("1.00048828125000000000000000000001", 0x3C01),
+        ("1.000488281249999999999999999999999999999899951171875", 0x3C00),
+        ("1.00146484375", 0x3C02),
+        ("1.00146484375000000000000000000001", 0x3C02),
+        ("1.001464843749999999999999999999999999999899853515625", 0x3C01),
+        ("-1.00048828125000000000000000000001", 0xBC01),
+        ("1.00048828125000000000000000000001e0", 0x3C01),
+        ("0.0000000298023223876953125", 0x0000),
+        ("0.0000000298023223876953125000000000000000000001", 0x0001),
+        ("2.98023223876953125000000000000000000001e-8", 0x0001),
+        (
+            "0.0000000298023223876953124999999999999999999999970197677612",
+            0x0000,
+        ),
+        ("0.0000000894069671630859375", 0x0002),
+        ("0.0000000894069671630859375000000000000000000001", 0x0002),
+        (
+            "0.0000000894069671630859374999999999999999999999910593032836",
+            0x0001,
+        ),
+        ("0.0000610053539276123046875", 0x0400),
+        ("0.0000610053539276123046875000000000000000000001", 0x0400),
+        (
+            "0.0000610053539276123046874999999999999999999938994646072387",
+            0x03FF,
+        ),
+        ("0.0000610649585723876953125", 0x0400),
+        ("0.0000610649585723876953125000000000000000000001", 0x0401),
+        (
+            "0.0000610649585723876953124999999999999999999938935041427612",
+            0x0400,
+        ),
+        ("65488", 0x7BFE),
+        ("65488.000000000000000000001", 0x7BFF),
+        ("65487.9999999999999999999999999999999999934512", 0x7BFE),
+        ("65519.999999999999999999999999999999999993448", 0x7BFF),
+        ("100.03125", 0x5640),
+        ("100.03125000000000000000000001", 0x5641),
+        ("100.031249999999999999999999999999999999989996875", 0x5640),
+    ]
+    for item in cases:
+        assert_equal(_float16_bits(item[0]), item[1], item[0])
+    with assert_raises(contains="out of range"):
+        _ = _float16_bits("65520")
+    with assert_raises(contains="out of range"):
+        _ = _float16_bits("65520.000000000000000000001")
+    print("  test_float16_is_rounded_once passed")
+
+
 def test_parse_int_checked_ranges() raises:
     var a = parse_int_checked[DType.int32]("2147483647".as_bytes(), 0, 10)
     assert_equal(a[0], Int32.max)
@@ -368,6 +499,12 @@ def main() raises:
     test_matches_reference_over_the_double_range()
     test_matches_reference_on_ordinary_decimals()
     test_written_decimals_read_back()
+    print()
+
+    print("Narrow floats:")
+    test_float32_is_rounded_once()
+    test_float32_matches_reference_near_midpoints()
+    test_float16_is_rounded_once()
     print()
 
     print("Typed integer reads:")
