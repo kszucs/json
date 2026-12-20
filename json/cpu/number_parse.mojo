@@ -42,6 +42,9 @@
 # that and is what will catch it if the fast path is ever widened
 # incorrectly.
 #
+# `strtod` reads the decimal point from the process locale, so the
+# conversions call `strtod_l` with a C locale made once.
+#
 # `strtod` needs a NUL terminator, which a span does not have, so the
 # token is copied into a stack buffer first. Only a token longer than
 # that buffer allocates, and at that length the number is already
@@ -56,8 +59,9 @@ from std.collections.string._parsing_numbers.parsing_floats import (
     can_use_clinger_fast_path,
     clinger_fast_path,
 )
-from std.ffi import external_call
+from std.ffi import _Global, c_int, external_call
 from std.memory import bitcast, unsafe_memcpy
+from std.sys import CompilationTarget
 from std.utils.numerics import isinf
 
 from .pow5_table import POW5_MAX_EXP, POW5_MIN_EXP, pow5_128
@@ -114,21 +118,65 @@ def _is_digit(c: UInt8) -> Bool:
 # ---------------------------------------------------------------------------
 
 
+struct _CNumericLocale(Movable):
+    """A `locale_t` whose `LC_NUMERIC` is "C", made once per process.
+
+    `strtod` reads the decimal point from the process locale, which a host
+    (Python, a GUI toolkit) may set to a comma: `1.5` would then read as
+    `1`. The `_l` conversions take this locale instead.
+    """
+
+    var address: Int
+    """The `locale_t`, or 0 when `newlocale` failed."""
+
+    def __init__(out self, address: Int):
+        self.address = address
+
+    @staticmethod
+    def make() -> Self:
+        # LC_NUMERIC_MASK: 1 << 4 in Darwin's xlocale, 1 << LC_NUMERIC (1) in
+        # glibc.
+        comptime mask = (1 << 4) if CompilationTarget.is_macos() else (1 << 1)
+        var name = String("C")
+        _ = name.as_c_string_span()
+        return Self(
+            external_call["newlocale", Int](
+                c_int(mask), name.unsafe_ptr(), Int(0)
+            )
+        )
+
+
+comptime _C_NUMERIC_LOCALE = _Global[
+    "json_c_numeric_locale", _CNumericLocale.make
+]
+
+
+def _c_numeric_locale() raises -> Int:
+    var address = _C_NUMERIC_LOCALE.get_or_create_ptr()[].address
+    if address == 0:
+        raise Error("number conversion: no C numeric locale")
+    return address
+
+
 def _strto[
     dtype: DType
-](bytes: Span[UInt8, _], start: Int, end: Int) -> Scalar[dtype]:
+](bytes: Span[UInt8, _], start: Int, end: Int) raises -> Scalar[dtype]:
     """Correctly rounded conversion of an already-validated token, by
-    `strtod` for `Float64` and `strtof` for `Float32`.
+    `strtod_l` for `Float64` and `strtof_l` for `Float32`, in the C locale
+    whatever the process locale is.
 
     The token is NUL-terminated in a stack buffer so the common case
-    does not allocate. `strtod` reads the decimal point from the
-    locale; nothing in this library calls `setlocale`, so the C locale
-    applies and the separator is `.` as JSON requires.
+    does not allocate.
+
+    Raises:
+        If the conversion stops short of the token's end, which would
+        otherwise drop its tail silently.
     """
     comptime assert (
         dtype == DType.float64 or dtype == DType.float32
     ), "_strto converts to float64 or float32"
-    comptime function = "strtod" if dtype == DType.float64 else "strtof"
+    comptime function = "strtod_l" if dtype == DType.float64 else "strtof_l"
+    var locale = _c_numeric_locale()
     var n = end - start
     if n < _STRTOD_BUFFER:
         var buffer = Array[UInt8, _STRTOD_BUFFER](uninitialized=True)
@@ -138,15 +186,26 @@ def _strto[
             count=n,
         )
         buffer[n] = 0
-        return external_call[function, Scalar[dtype]](
-            buffer.unsafe_ptr(), Int(0)
+        # Where the conversion stopped, as an address.
+        var stop = 0
+        var value = external_call[function, Scalar[dtype]](
+            buffer.unsafe_ptr(), Pointer(to=stop), locale
         )
+        if stop != Int(buffer.unsafe_ptr()) + n:
+            raise Error("number conversion stopped short of the number")
+        return value
     var text = String(unsafe_from_utf8=bytes[start:end])
     # `as_c_string_span` is what appends the nul terminator `strtod` needs.
     # Its `.ptr()` does not compile on Mojo 1.2 ("recursive reference to
     # declaration 'CStringSpan.ptr'"), so read the bytes through the string.
     _ = text.as_c_string_span()
-    return external_call[function, Scalar[dtype]](text.unsafe_ptr(), Int(0))
+    var stop = 0
+    var value = external_call[function, Scalar[dtype]](
+        text.unsafe_ptr(), Pointer(to=stop), locale
+    )
+    if stop != Int(text.unsafe_ptr()) + n:
+        raise Error("number conversion stopped short of the number")
+    return value
 
 
 @always_inline
@@ -447,6 +506,9 @@ def parse_float_span[
         value = Float64(token.uint_value)
     else:
         value = Float64(token.int_value)
+        if token.int_value == 0 and bytes[start] == UInt8(ord("-")):
+            # `-0` is an integer token, and Int64 has no negative zero.
+            value = -0.0
     comptime if dtype == DType.float64:
         return (rebind[Scalar[dtype]](value), token.end)
     else:
@@ -458,7 +520,9 @@ def parse_float_span[
 
 def _narrow[
     dtype: DType
-](value: Float64, bytes: Span[UInt8, _], start: Int, end: Int) -> Scalar[dtype]:
+](value: Float64, bytes: Span[UInt8, _], start: Int, end: Int) raises -> Scalar[
+    dtype
+]:
     """The token `bytes[start:end]`, whose correctly rounded `Float64` is
     `value`, rounded once to `dtype`.
 

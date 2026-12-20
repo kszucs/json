@@ -10,9 +10,10 @@ against a handful of literals.
 """
 
 from std.collections import List
-from std.ffi import external_call
+from std.ffi import c_int, external_call
 from std.memory import bitcast
 from std.random import random_float64, random_ui64
+from std.sys import CompilationTarget
 from std.testing import assert_equal, assert_raises, assert_true
 from std.utils.numerics import isinf
 
@@ -445,6 +446,74 @@ def test_float16_is_rounded_once() raises:
     print("  test_float16_is_rounded_once passed")
 
 
+def _set_numeric_locale(var name: String) -> Bool:
+    """`setlocale(LC_NUMERIC, name)`; whether that locale is installed."""
+    comptime category = 4 if CompilationTarget.is_macos() else 1
+    _ = name.as_c_string_span()
+    return (
+        external_call["setlocale", Int](c_int(category), name.unsafe_ptr()) != 0
+    )
+
+
+def test_conversion_ignores_the_process_locale() raises:
+    """The `strtod` fallback reads `.` as the decimal point under a comma
+    locale too, rather than stopping at it."""
+    var installed = False
+    var names: List[String] = [
+        "de_DE.UTF-8",
+        "de_DE",
+        "fr_FR.UTF-8",
+        "fr_FR",
+        "nl_NL.UTF-8",
+    ]
+    for name in names:
+        if _set_numeric_locale(name):
+            # Only a locale whose own strtod stops at `.` proves anything.
+            if _reference("1.5") == 1.0:
+                installed = True
+                break
+    if not installed:
+        _ = _set_numeric_locale("C")
+        print(
+            "  test_conversion_ignores_the_process_locale skipped: no comma"
+            " locale"
+        )
+        return
+    try:
+        assert_equal(
+            bitcast[DType.uint32](_float32_of("1.0000001788139343")),
+            UInt32(0x3F800001),
+        )
+        assert_equal(
+            bitcast[DType.uint32](_float32_of("1.4e-45")), UInt32(0x00000001)
+        )
+        assert_equal(
+            bitcast[DType.uint32](_float32_of("3.4028235677973366e38")),
+            UInt32(0x7F7FFFFF),
+        )
+        assert_equal(_float_of("0.1000000000000000000000000001"), 0.1)
+        assert_equal(
+            _float_of("123456789012345678901.5"), 1.2345678901234568e20
+        )
+    finally:
+        _ = _set_numeric_locale("C")
+    print("  test_conversion_ignores_the_process_locale passed")
+
+
+def test_negative_zero_keeps_its_sign() raises:
+    """`-0` is an integer token; read as a float it is `-0.0`."""
+    var texts: List[String] = ["-0", "-0.0", "-0e5"]
+    for text in texts:
+        var wide = parse_float_span(text.as_bytes(), 0, text.byte_length())[0]
+        assert_equal(bitcast[DType.uint64](wide), UInt64(1) << 63, text)
+        assert_equal(
+            bitcast[DType.uint32](_float32_of(text)), UInt32(1) << 31, text
+        )
+    var zero = parse_float_span("0".as_bytes(), 0, 1)[0]
+    assert_equal(bitcast[DType.uint64](zero), UInt64(0))
+    print("  test_negative_zero_keeps_its_sign passed")
+
+
 def test_parse_int_checked_ranges() raises:
     var a = parse_int_checked[DType.int32]("2147483647".as_bytes(), 0, 10)
     assert_equal(a[0], Int32.max)
@@ -505,6 +574,8 @@ def main() raises:
     test_float32_is_rounded_once()
     test_float32_matches_reference_near_midpoints()
     test_float16_is_rounded_once()
+    test_negative_zero_keeps_its_sign()
+    test_conversion_ignores_the_process_locale()
     print()
 
     print("Typed integer reads:")
