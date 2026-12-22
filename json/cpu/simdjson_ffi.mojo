@@ -61,7 +61,7 @@ comptime SIMDJSON_TYPE_OBJECT: Int = 7
 comptime _TAPE_SYMBOLS = 4
 
 
-def _tape_cell_init() -> Optional[Pointer[NoneType, UntrackedOrigin[mut=True]]]:
+def _tape_cell_init() -> Optional[Pointer[NoneType, UnsafeUntrackedOrigin[mut=True]]]:
     var raw = alloc(Layout[Int](length=_TAPE_SYMBOLS)).unsafe_leak()
     for i in range(_TAPE_SYMBOLS):
         raw.unsafe_offset(i).unsafe_write(0)
@@ -85,16 +85,16 @@ def _tape_cell_init() -> Optional[Pointer[NoneType, UntrackedOrigin[mut=True]]]:
             raw.unsafe_offset(k).unsafe_write(addrs[k])
     except:
         pass
-    return Pointer[NoneType, UntrackedOrigin[mut=True]](
+    return Pointer[NoneType, UnsafeUntrackedOrigin[mut=True]](
         unsafe_from_address=Int(raw)
     )
 
 
 def _tape_cell_destroy(
-    p: Optional[Pointer[NoneType, UntrackedOrigin[mut=True]]],
+    p: Optional[Pointer[NoneType, UnsafeUntrackedOrigin[mut=True]]],
 ):
     if p:
-        Pointer[Int, MutUntrackedOrigin](
+        Pointer[Int, MutUnsafeUntrackedOrigin](
             unsafe_from_address=Int(p.value())
         ).unsafe_free()
 
@@ -105,7 +105,7 @@ def _tape_symbol[FT: TrivialRegisterPassable](k: Int) raises -> FT:
             "json_simdjson_tape", _tape_cell_init, _tape_cell_destroy
         ]().value()
     )
-    var addr = Pointer[Int, MutUntrackedOrigin](
+    var addr = Pointer[Int, MutUnsafeUntrackedOrigin](
         unsafe_from_address=cell + k * 8
     )[]
     if addr == 0:
