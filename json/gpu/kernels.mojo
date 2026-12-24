@@ -121,7 +121,7 @@ def fused_json_kernel(
         if pos >= Int(size):
             break
 
-        var c = input_data[unsafe_offset=pos]
+        var c = input_data.unsafe_offset(pos)[]
         var bit_mask = UInt32(1) << UInt32(j)
 
         var is_op = (
@@ -145,7 +145,7 @@ def fused_json_kernel(
     # Read-and-discard the (unused) quote_prefix_in argument so the
     # buffer binding survives Metal AOT alias analysis. See file-top
     # docstring + parser.mojo `d_quote_dummy` comment.
-    _ = quote_prefix_in[unsafe_offset=global_id]
+    _ = quote_prefix_in.unsafe_offset(global_id)[]
 
-    output_structural[unsafe_offset=global_id] = op_bits
-    output_open_close[unsafe_offset=global_id] = open_close_bits
+    output_structural.unsafe_offset(global_id)[] = op_bits
+    output_open_close.unsafe_offset(global_id)[] = open_close_bits

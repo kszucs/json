@@ -66,7 +66,7 @@ def skip_ws(bytes: Span[UInt8, _], start: Int, end: Int) -> Int:
     var ptr = bytes.unsafe_ptr()
 
     var scalar_stop = min(end, start + 4)
-    while i < scalar_stop and is_ws(ptr[unsafe_offset=i]):
+    while i < scalar_stop and is_ws(ptr.unsafe_offset(i)[]):
         i += 1
     if i < scalar_stop:
         return i
@@ -96,7 +96,7 @@ def skip_ws(bytes: Span[UInt8, _], start: Int, end: Int) -> Int:
             comptime assert False, "unsupported simd_byte_width()"
         i += _BLOCK
 
-    while i < end and is_ws(ptr[unsafe_offset=i]):
+    while i < end and is_ws(ptr.unsafe_offset(i)[]):
         i += 1
     return i
 
@@ -140,7 +140,7 @@ def scan_string_body(bytes: Span[UInt8, _], start: Int, end: Int) -> UInt8:
             flags |= STR_NON_ASCII
         i += _BLOCK
     while i < end:
-        var c = ptr[unsafe_offset=i]
+        var c = ptr.unsafe_offset(i)[]
         if c == _BACKSLASH:
             flags |= STR_ESCAPE
         elif c < _SPACE:

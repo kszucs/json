@@ -225,7 +225,7 @@ def validate_and_unescape_into(
                 break
             j += 16
         else:
-            while j < end and ptr[unsafe_offset=j] != UInt8(ord("\\")):
+            while j < end and ptr.unsafe_offset(j)[] != UInt8(ord("\\")):
                 j += 1
 
         if j >= end:
@@ -240,7 +240,7 @@ def validate_and_unescape_into(
             buf.shrink(base_len)
             return 1  # ESC_TRAILING_BACKSLASH
 
-        var esc = ptr[unsafe_offset=j + 1]
+        var esc = ptr.unsafe_offset(j + 1)[]
         if esc == UInt8(ord('"')):
             buf.append(0x22)
             j += 2
@@ -269,10 +269,10 @@ def validate_and_unescape_into(
             if j + 6 > end:
                 buf.shrink(base_len)
                 return 3  # ESC_BAD_HEX
-            var d0 = hex_digit_value(ptr[unsafe_offset=j + 2])
-            var d1 = hex_digit_value(ptr[unsafe_offset=j + 3])
-            var d2 = hex_digit_value(ptr[unsafe_offset=j + 4])
-            var d3 = hex_digit_value(ptr[unsafe_offset=j + 5])
+            var d0 = hex_digit_value(ptr.unsafe_offset(j + 2)[])
+            var d1 = hex_digit_value(ptr.unsafe_offset(j + 3)[])
+            var d2 = hex_digit_value(ptr.unsafe_offset(j + 4)[])
+            var d3 = hex_digit_value(ptr.unsafe_offset(j + 5)[])
             if (d0 | d1 | d2 | d3) < 0:
                 buf.shrink(base_len)
                 return 3  # ESC_BAD_HEX
@@ -288,13 +288,13 @@ def validate_and_unescape_into(
             elif is_high_surrogate(code):
                 if (
                     j + 6 <= end
-                    and ptr[unsafe_offset=j] == UInt8(ord("\\"))
-                    and ptr[unsafe_offset=j + 1] == UInt8(ord("u"))
+                    and ptr.unsafe_offset(j)[] == UInt8(ord("\\"))
+                    and ptr.unsafe_offset(j + 1)[] == UInt8(ord("u"))
                 ):
-                    var l0 = hex_digit_value(ptr[unsafe_offset=j + 2])
-                    var l1 = hex_digit_value(ptr[unsafe_offset=j + 3])
-                    var l2 = hex_digit_value(ptr[unsafe_offset=j + 4])
-                    var l3 = hex_digit_value(ptr[unsafe_offset=j + 5])
+                    var l0 = hex_digit_value(ptr.unsafe_offset(j + 2)[])
+                    var l1 = hex_digit_value(ptr.unsafe_offset(j + 3)[])
+                    var l2 = hex_digit_value(ptr.unsafe_offset(j + 4)[])
+                    var l3 = hex_digit_value(ptr.unsafe_offset(j + 5)[])
                     if (l0 | l1 | l2 | l3) < 0:
                         buf.shrink(base_len)
                         return 3  # ESC_BAD_HEX

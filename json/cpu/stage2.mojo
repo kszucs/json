@@ -870,7 +870,7 @@ def _raise_bad_delim(
         raise parse_error(
             "trailing content after top-level value", input_bytes, v_end
         )
-    if stack_ptr[unsafe_offset=depth - 1].kind == _FRAME_ARRAY:
+    if stack_ptr.unsafe_offset(depth - 1)[].kind == _FRAME_ARRAY:
         raise parse_error("expected ',' or ']' in array", input_bytes, v_end)
     raise parse_error("expected ',' or '}' in object", input_bytes, v_end)
 
@@ -905,7 +905,7 @@ def _parse_key_and_colon_fused_loaded[
     pos_idx += 1
     if pos_idx >= npos:
         raise parse_error("unterminated string", input_bytes, k_open)
-    var k_close = Int(pos_ptr[unsafe_offset=pos_idx])
+    var k_close = Int(pos_ptr.unsafe_offset(pos_idx)[])
     pos_idx += 1
 
     var k_start = k_open + 1
@@ -928,8 +928,8 @@ def _parse_key_and_colon_fused_loaded[
 
     if pos_idx >= npos:
         raise parse_error("expected ':' after object key", input_bytes, n)
-    var colon_pos = Int(pos_ptr[unsafe_offset=pos_idx] & POS_OFFSET_MASK)
-    if ptr[unsafe_offset=colon_pos] != UInt8(ord(":")):
+    var colon_pos = Int(pos_ptr.unsafe_offset(pos_idx)[] & POS_OFFSET_MASK)
+    if ptr.unsafe_offset(colon_pos)[] != UInt8(ord(":")):
         raise parse_error(
             "expected ':' after object key", input_bytes, colon_pos
         )
@@ -973,13 +973,13 @@ def _emit_number_ptr[
 ) raises -> UInt64:
     """Fast number emitter with SWAR 8-digit integer acceleration."""
     var ptr = input_bytes.unsafe_ptr()
-    var negative = ptr[unsafe_offset=start] == UInt8(ord("-"))
+    var negative = ptr.unsafe_offset(start)[] == UInt8(ord("-"))
     var dstart = start + Int(negative)
     if dstart < n:
-        var lead = ptr[unsafe_offset=dstart]
+        var lead = ptr.unsafe_offset(dstart)[]
         if lead == UInt8(ord("0")) and not negative:
             var i = dstart + 1
-            var after = ptr[unsafe_offset=i] if i < n else UInt8(0)
+            var after = ptr.unsafe_offset(i)[] if i < n else UInt8(0)
             if not (
                 (after >= UInt8(ord("0")) and after <= UInt8(ord("9")))
                 or after == UInt8(ord("."))
@@ -1003,13 +1003,13 @@ def _emit_number_ptr[
                             acc = acc * 100_000_000 + UInt64(block8_b)
                             i += 8
             while i < stop:
-                var c = ptr[unsafe_offset=i]
+                var c = ptr.unsafe_offset(i)[]
                 var digit = c - UInt8(ord("0"))
                 if digit > UInt8(9):
                     break
                 acc = acc * 10 + UInt64(digit)
                 i += 1
-            var after = ptr[unsafe_offset=i] if i < n else UInt8(0)
+            var after = ptr.unsafe_offset(i)[] if i < n else UInt8(0)
             if not (
                 (after >= UInt8(ord("0")) and after <= UInt8(ord("9")))
                 or after == UInt8(ord("."))
@@ -1110,9 +1110,9 @@ def _walk_fused_impl[
         if pos_idx >= npos:
             raise parse_error("empty input", doc.input.as_bytes(), 0)
 
-        var raw_pos = pos_ptr[unsafe_offset=pos_idx]
+        var raw_pos = pos_ptr.unsafe_offset(pos_idx)[]
         var i = Int(raw_pos & POS_OFFSET_MASK)
-        var c = ptr[unsafe_offset=i]
+        var c = ptr.unsafe_offset(i)[]
         var value_header: UInt64
 
         if c == UInt8(ord('"')):
@@ -1121,7 +1121,7 @@ def _walk_fused_impl[
                 raise parse_error(
                     "unterminated string", doc.input.as_bytes(), i
                 )
-            var close_quote = Int(pos_ptr[unsafe_offset=pos_idx])
+            var close_quote = Int(pos_ptr.unsafe_offset(pos_idx)[])
             pos_idx += 1
             var start_idx = i + 1
             var str_len = close_quote - start_idx
@@ -1162,9 +1162,9 @@ def _walk_fused_impl[
                 raise parse_error(
                     "unterminated object", doc.input.as_bytes(), n
                 )
-            var next_raw = pos_ptr[unsafe_offset=pos_idx]
+            var next_raw = pos_ptr.unsafe_offset(pos_idx)[]
             var next_off = Int(next_raw & POS_OFFSET_MASK)
-            var nb = ptr[unsafe_offset=next_off]
+            var nb = ptr.unsafe_offset(next_off)[]
             if nb == UInt8(ord("}")):
                 pos_idx += 1
                 value_header = pack_tape_entry(
@@ -1181,7 +1181,7 @@ def _walk_fused_impl[
                 if depth == stack_cap:
                     _grow_frame_stack(stack, stack_cap)
                     stack_ptr = stack.unsafe_ptr()
-                stack_ptr[unsafe_offset=depth] = _Frame(
+                stack_ptr.unsafe_offset(depth)[] = _Frame(
                     _FRAME_OBJECT, scratch_len
                 )
                 depth += 1
@@ -1197,7 +1197,7 @@ def _walk_fused_impl[
                     next_off,
                     nb,
                 )
-                scratch_ptr[unsafe_offset=scratch_len] = key_header
+                scratch_ptr.unsafe_offset(scratch_len)[] = key_header
                 scratch_len += 1
                 continue
 
@@ -1211,8 +1211,8 @@ def _walk_fused_impl[
                 )
             if pos_idx >= npos:
                 raise parse_error("unterminated array", doc.input.as_bytes(), n)
-            var next_off = Int(pos_ptr[unsafe_offset=pos_idx] & POS_OFFSET_MASK)
-            var nb = ptr[unsafe_offset=next_off]
+            var next_off = Int(pos_ptr.unsafe_offset(pos_idx)[] & POS_OFFSET_MASK)
+            var nb = ptr.unsafe_offset(next_off)[]
             if nb == UInt8(ord("]")):
                 pos_idx += 1
                 value_header = pack_tape_entry(
@@ -1229,7 +1229,7 @@ def _walk_fused_impl[
                 if depth == stack_cap:
                     _grow_frame_stack(stack, stack_cap)
                     stack_ptr = stack.unsafe_ptr()
-                stack_ptr[unsafe_offset=depth] = _Frame(
+                stack_ptr.unsafe_offset(depth)[] = _Frame(
                     _FRAME_ARRAY, scratch_len
                 )
                 depth += 1
@@ -1244,12 +1244,12 @@ def _walk_fused_impl[
                 input_bytes, doc.float_pool, doc.int_pool, v_end, i, n
             )
             if v_end < n:
-                var after = ptr[unsafe_offset=v_end]
+                var after = ptr.unsafe_offset(v_end)[]
                 if not _is_direct_delim(after):
                     if (
                         pos_idx >= npos
                         or v_end
-                        < Int(pos_ptr[unsafe_offset=pos_idx] & POS_OFFSET_MASK)
+                        < Int(pos_ptr.unsafe_offset(pos_idx)[] & POS_OFFSET_MASK)
                     ) and not is_ws(after):
                         _raise_bad_delim(
                             doc.input.as_bytes(), stack_ptr, depth, v_end
@@ -1267,12 +1267,12 @@ def _walk_fused_impl[
             pos_idx += 1
             var v_end = i + 4
             if v_end < n:
-                var after = ptr[unsafe_offset=v_end]
+                var after = ptr.unsafe_offset(v_end)[]
                 if not _is_direct_delim(after):
                     if (
                         pos_idx >= npos
                         or v_end
-                        < Int(pos_ptr[unsafe_offset=pos_idx] & POS_OFFSET_MASK)
+                        < Int(pos_ptr.unsafe_offset(pos_idx)[] & POS_OFFSET_MASK)
                     ) and not is_ws(after):
                         _raise_bad_delim(
                             doc.input.as_bytes(), stack_ptr, depth, v_end
@@ -1291,12 +1291,12 @@ def _walk_fused_impl[
             pos_idx += 1
             var v_end = i + 4
             if v_end < n:
-                var after = ptr[unsafe_offset=v_end]
+                var after = ptr.unsafe_offset(v_end)[]
                 if not _is_direct_delim(after):
                     if (
                         pos_idx >= npos
                         or v_end
-                        < Int(pos_ptr[unsafe_offset=pos_idx] & POS_OFFSET_MASK)
+                        < Int(pos_ptr.unsafe_offset(pos_idx)[] & POS_OFFSET_MASK)
                     ) and not is_ws(after):
                         _raise_bad_delim(
                             doc.input.as_bytes(), stack_ptr, depth, v_end
@@ -1308,7 +1308,7 @@ def _walk_fused_impl[
                 i + 5 > n
                 or bitcast[DType.uint32, 1](ptr.unsafe_load[width=4](i))
                 != _LIT_FALS
-                or ptr[unsafe_offset=i + 4] != UInt8(ord("e"))
+                or ptr.unsafe_offset(i + 4)[] != UInt8(ord("e"))
             ):
                 raise parse_error(
                     "expected 'false' literal", doc.input.as_bytes(), i
@@ -1316,12 +1316,12 @@ def _walk_fused_impl[
             pos_idx += 1
             var v_end = i + 5
             if v_end < n:
-                var after = ptr[unsafe_offset=v_end]
+                var after = ptr.unsafe_offset(v_end)[]
                 if not _is_direct_delim(after):
                     if (
                         pos_idx >= npos
                         or v_end
-                        < Int(pos_ptr[unsafe_offset=pos_idx] & POS_OFFSET_MASK)
+                        < Int(pos_ptr.unsafe_offset(pos_idx)[] & POS_OFFSET_MASK)
                     ) and not is_ws(after):
                         _raise_bad_delim(
                             doc.input.as_bytes(), stack_ptr, depth, v_end
@@ -1342,13 +1342,13 @@ def _walk_fused_impl[
                 have_root = True
                 break
 
-            scratch_ptr[unsafe_offset=scratch_len] = value_header
+            scratch_ptr.unsafe_offset(scratch_len)[] = value_header
             scratch_len += 1
 
             var is_array = (
-                stack_ptr[unsafe_offset=depth - 1].kind == _FRAME_ARRAY
+                stack_ptr.unsafe_offset(depth - 1)[].kind == _FRAME_ARRAY
             )
-            var headers_lo = stack_ptr[unsafe_offset=depth - 1].headers_lo
+            var headers_lo = stack_ptr.unsafe_offset(depth - 1)[].headers_lo
 
             if pos_idx >= npos:
                 if is_array:
@@ -1359,8 +1359,8 @@ def _walk_fused_impl[
                     "unterminated object", doc.input.as_bytes(), n
                 )
 
-            var j = Int(pos_ptr[unsafe_offset=pos_idx] & POS_OFFSET_MASK)
-            var b = ptr[unsafe_offset=j]
+            var j = Int(pos_ptr.unsafe_offset(pos_idx)[] & POS_OFFSET_MASK)
+            var b = ptr.unsafe_offset(j)[]
             var matching_close = UInt8(ord("]")) if is_array else UInt8(
                 ord("}")
             )
@@ -1376,9 +1376,9 @@ def _walk_fused_impl[
                         "trailing comma in object", doc.input.as_bytes(), j
                     )
 
-                var next_raw = pos_ptr[unsafe_offset=pos_idx]
+                var next_raw = pos_ptr.unsafe_offset(pos_idx)[]
                 var next_i = Int(next_raw & POS_OFFSET_MASK)
-                var nb = ptr[unsafe_offset=next_i]
+                var nb = ptr.unsafe_offset(next_i)[]
                 if nb == matching_close:
                     if is_array:
                         raise parse_error(
@@ -1409,7 +1409,7 @@ def _walk_fused_impl[
                     next_i,
                     nb,
                 )
-                scratch_ptr[unsafe_offset=scratch_len] = key_header
+                scratch_ptr.unsafe_offset(scratch_len)[] = key_header
                 scratch_len += 1
                 break
 
@@ -1451,10 +1451,10 @@ def _walk_fused_impl[
         raise parse_error(
             "trailing content after top-level value",
             doc.input.as_bytes(),
-            Int(pos_ptr[unsafe_offset=pos_idx] & POS_OFFSET_MASK),
+            Int(pos_ptr.unsafe_offset(pos_idx)[] & POS_OFFSET_MASK),
         )
 
-    tape_ptr[unsafe_offset=tape_len] = root_header
+    tape_ptr.unsafe_offset(tape_len)[] = root_header
     tape_len += 1
     doc.tape.shrink(tape_len)
     headers_scratch.shrink(0)

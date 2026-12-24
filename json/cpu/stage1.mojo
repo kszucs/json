@@ -336,38 +336,38 @@ def _flatten_bits[
         var next_len = out_len + cnt
         var m = mask
         var off = out_len
-        out_ptr[unsafe_offset=off + 0] = base + UInt32(count_trailing_zeros(m))
+        out_ptr.unsafe_offset(off + 0)[] = base + UInt32(count_trailing_zeros(m))
         m &= m - 1
-        out_ptr[unsafe_offset=off + 1] = base + UInt32(count_trailing_zeros(m))
+        out_ptr.unsafe_offset(off + 1)[] = base + UInt32(count_trailing_zeros(m))
         m &= m - 1
-        out_ptr[unsafe_offset=off + 2] = base + UInt32(count_trailing_zeros(m))
+        out_ptr.unsafe_offset(off + 2)[] = base + UInt32(count_trailing_zeros(m))
         m &= m - 1
-        out_ptr[unsafe_offset=off + 3] = base + UInt32(count_trailing_zeros(m))
+        out_ptr.unsafe_offset(off + 3)[] = base + UInt32(count_trailing_zeros(m))
         m &= m - 1
-        out_ptr[unsafe_offset=off + 4] = base + UInt32(count_trailing_zeros(m))
+        out_ptr.unsafe_offset(off + 4)[] = base + UInt32(count_trailing_zeros(m))
         m &= m - 1
-        out_ptr[unsafe_offset=off + 5] = base + UInt32(count_trailing_zeros(m))
+        out_ptr.unsafe_offset(off + 5)[] = base + UInt32(count_trailing_zeros(m))
         m &= m - 1
-        out_ptr[unsafe_offset=off + 6] = base + UInt32(count_trailing_zeros(m))
+        out_ptr.unsafe_offset(off + 6)[] = base + UInt32(count_trailing_zeros(m))
         m &= m - 1
-        out_ptr[unsafe_offset=off + 7] = base + UInt32(count_trailing_zeros(m))
+        out_ptr.unsafe_offset(off + 7)[] = base + UInt32(count_trailing_zeros(m))
         m &= m - 1
         if cnt > 8:
             off += 8
             while m != 0:
-                out_ptr[unsafe_offset=off + 0] = base + UInt32(
+                out_ptr.unsafe_offset(off + 0)[] = base + UInt32(
                     count_trailing_zeros(m)
                 )
                 m &= m - 1
-                out_ptr[unsafe_offset=off + 1] = base + UInt32(
+                out_ptr.unsafe_offset(off + 1)[] = base + UInt32(
                     count_trailing_zeros(m)
                 )
                 m &= m - 1
-                out_ptr[unsafe_offset=off + 2] = base + UInt32(
+                out_ptr.unsafe_offset(off + 2)[] = base + UInt32(
                     count_trailing_zeros(m)
                 )
                 m &= m - 1
-                out_ptr[unsafe_offset=off + 3] = base + UInt32(
+                out_ptr.unsafe_offset(off + 3)[] = base + UInt32(
                     count_trailing_zeros(m)
                 )
                 m &= m - 1
@@ -402,12 +402,12 @@ def _stamp_escape_flags[
     var q = unescaped_quotes
     if prev_in_string != 0:
         if q == 0:
-            out_ptr[unsafe_offset=chunk_start_out_len - 1] |= POS_HAS_ESCAPE
+            out_ptr.unsafe_offset(chunk_start_out_len - 1)[] |= POS_HAS_ESCAPE
             return
         var close_bit = count_trailing_zeros(q)
         var before_close = (UInt64(1) << close_bit) - 1
         if (b_in_str & before_close) != 0:
-            out_ptr[unsafe_offset=chunk_start_out_len - 1] |= POS_HAS_ESCAPE
+            out_ptr.unsafe_offset(chunk_start_out_len - 1)[] |= POS_HAS_ESCAPE
         q &= q - 1
         b_in_str &= ~before_close
 
@@ -427,7 +427,7 @@ def _stamp_escape_flags[
             var open_idx = chunk_start_out_len + Int(
                 pop_count(emit_mask & open_mask_below)
             )
-            out_ptr[unsafe_offset=open_idx] |= POS_HAS_ESCAPE
+            out_ptr.unsafe_offset(open_idx)[] |= POS_HAS_ESCAPE
             b_in_str &= ~span_mask
 
 
@@ -449,9 +449,9 @@ def _parse_structural_simd_into[
     comptime if fused:
         if (
             n >= 3
-            and ptr[unsafe_offset=0] == UInt8(0xEF)
-            and ptr[unsafe_offset=1] == UInt8(0xBB)
-            and ptr[unsafe_offset=2] == UInt8(0xBF)
+            and ptr[] == UInt8(0xEF)
+            and ptr.unsafe_offset(1)[] == UInt8(0xBB)
+            and ptr.unsafe_offset(2)[] == UInt8(0xBF)
         ):
             i = 3
 
@@ -565,7 +565,7 @@ def _parse_structural_simd_into[
         else:
             var tail_vec = SIMD[DType.uint8, 64](0)
             for k in range(rem):
-                tail_vec[k] = ptr[unsafe_offset=i + k]
+                tail_vec[k] = ptr.unsafe_offset(i + k)[]
             if tail_vec.ge(_W_NONASCII).reduce_or() or (utf8_state >> 24) != 0:
                 utf8_check_64_state(tail_vec, utf8_state, utf8_err)
 
@@ -581,7 +581,7 @@ def _parse_structural_simd_into[
     var prev_was_scalar = prev_scalar != 0
 
     while i < n:
-        var c = ptr[unsafe_offset=i]
+        var c = ptr.unsafe_offset(i)[]
         comptime if fused:
             if in_string and c < UInt8(0x20):
                 ctrl_in_str |= 1
@@ -598,12 +598,12 @@ def _parse_structural_simd_into[
             if c == UInt8(ord("\\")):
                 comptime if fused:
                     if can_flag_escapes:
-                        out_ptr[unsafe_offset=out_len - 1] |= POS_HAS_ESCAPE
+                        out_ptr.unsafe_offset(out_len - 1)[] |= POS_HAS_ESCAPE
                 escaped = True
                 i += 1
                 continue
             if c == UInt8(ord('"')):
-                out_ptr[unsafe_offset=out_len] = UInt32(i)
+                out_ptr.unsafe_offset(out_len)[] = UInt32(i)
                 out_len += 1
                 in_string = False
                 i += 1
@@ -611,7 +611,7 @@ def _parse_structural_simd_into[
             i += 1
             continue
         if c == UInt8(ord('"')):
-            out_ptr[unsafe_offset=out_len] = UInt32(i)
+            out_ptr.unsafe_offset(out_len)[] = UInt32(i)
             out_len += 1
             in_string = True
             prev_was_scalar = False
@@ -625,7 +625,7 @@ def _parse_structural_simd_into[
             or c == UInt8(ord(":"))
             or c == UInt8(ord(","))
         ):
-            out_ptr[unsafe_offset=out_len] = UInt32(i)
+            out_ptr.unsafe_offset(out_len)[] = UInt32(i)
             out_len += 1
             prev_was_scalar = False
             i += 1
@@ -640,7 +640,7 @@ def _parse_structural_simd_into[
                 prev_was_scalar = False
             else:
                 if not prev_was_scalar:
-                    out_ptr[unsafe_offset=out_len] = UInt32(i)
+                    out_ptr.unsafe_offset(out_len)[] = UInt32(i)
                     out_len += 1
                 prev_was_scalar = True
         i += 1
@@ -648,10 +648,10 @@ def _parse_structural_simd_into[
     # Write 4 sentinel slots past `out_len` inside allocated capacity so
     # Stage 2 / On-Demand can read ahead safely without extra checks.
     var sentinel = UInt32(n)
-    out_ptr[unsafe_offset=out_len + 0] = sentinel
-    out_ptr[unsafe_offset=out_len + 1] = sentinel
-    out_ptr[unsafe_offset=out_len + 2] = sentinel
-    out_ptr[unsafe_offset=out_len + 3] = sentinel
+    out_ptr.unsafe_offset(out_len + 0)[] = sentinel
+    out_ptr.unsafe_offset(out_len + 1)[] = sentinel
+    out_ptr.unsafe_offset(out_len + 2)[] = sentinel
+    out_ptr.unsafe_offset(out_len + 3)[] = sentinel
 
     index.positions.shrink(out_len)
     comptime if fused:

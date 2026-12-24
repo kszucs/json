@@ -303,7 +303,7 @@ struct JsonReader[origin: ImmOrigin](Movable):
             if hit16 != 0:
                 var off = Int(count_trailing_zeros(hit16))
                 var at = start + off
-                if ptr[unsafe_offset=at] == _QUOTE:
+                if ptr.unsafe_offset(at)[] == _QUOTE:
                     var before = (UInt16(1) << UInt16(off)) - 1
                     var bad = pack_bits[dtype=DType.uint16](
                         bitcast[DType.int8, 16](chunk16).lt(Int8(0x20))
@@ -353,13 +353,13 @@ struct JsonReader[origin: ImmOrigin](Movable):
             if (non & before) != 0:
                 flags |= STR_NON_ASCII
             var at = i + off
-            if ptr[unsafe_offset=at] == _QUOTE:
+            if ptr.unsafe_offset(at)[] == _QUOTE:
                 return (at, flags)
             flags |= STR_ESCAPE
             i = at + 2
 
         while i < n:
-            var c = ptr[unsafe_offset=i]
+            var c = ptr.unsafe_offset(i)[]
             if c == _QUOTE:
                 return (i, flags)
             if c == _BACKSLASH:
@@ -571,7 +571,7 @@ struct JsonReader[origin: ImmOrigin](Movable):
                 return False
             var ptr = self.data.unsafe_ptr()
             for i in range(len(wanted)):
-                if ptr[unsafe_offset=key.start + i] != wanted[i]:
+                if ptr.unsafe_offset(key.start + i)[] != wanted[i]:
                     return False
             return True
         self.scratch = unescape_json_string_span(self.data, key.start, key.end)
@@ -689,13 +689,13 @@ struct JsonReader[origin: ImmOrigin](Movable):
         var n = len(self.data)
         var ptr = self.data.unsafe_ptr()
         var p = self.pos
-        var negative = p < n and ptr[unsafe_offset=p] == UInt8(ord("-"))
+        var negative = p < n and ptr.unsafe_offset(p)[] == UInt8(ord("-"))
         var start = p + Int(negative)
         if start < n:
-            var lead = ptr[unsafe_offset=start]
+            var lead = ptr.unsafe_offset(start)[]
             if lead == UInt8(ord("0")) and not negative:
                 var i = start + 1
-                var after = ptr[unsafe_offset=i] if i < n else UInt8(0)
+                var after = ptr.unsafe_offset(i)[] if i < n else UInt8(0)
                 if not (
                     (after >= UInt8(ord("0")) and after <= UInt8(ord("9")))
                     or after == UInt8(ord("."))
@@ -708,12 +708,12 @@ struct JsonReader[origin: ImmOrigin](Movable):
                 var acc = UInt64(lead) - UInt64(ord("0"))
                 var i = start + 1
                 while i < n and i - start < 18:
-                    var c = ptr[unsafe_offset=i]
+                    var c = ptr.unsafe_offset(i)[]
                     if c < UInt8(ord("0")) or c > UInt8(ord("9")):
                         break
                     acc = acc * 10 + UInt64(c) - UInt64(ord("0"))
                     i += 1
-                var after = ptr[unsafe_offset=i] if i < n else UInt8(0)
+                var after = ptr.unsafe_offset(i)[] if i < n else UInt8(0)
                 if not (
                     (after >= UInt8(ord("0")) and after <= UInt8(ord("9")))
                     or after == UInt8(ord("."))
@@ -821,7 +821,7 @@ struct JsonReader[origin: ImmOrigin](Movable):
                 chunk = W(0x20)
                 valid_len = n - i
                 for k in range(valid_len):
-                    chunk[k] = ptr[unsafe_offset=i + k]
+                    chunk[k] = ptr.unsafe_offset(i + k)[]
 
             var classified = classify_chunk(chunk)
             var quote_mask = pack_bits[dtype=DType.uint64](classified.eq(W(1)))
@@ -927,7 +927,7 @@ struct JsonReader[origin: ImmOrigin](Movable):
                         )
                     continue
 
-                var c = ptr[unsafe_offset=pos]
+                var c = ptr.unsafe_offset(pos)[]
                 if c == _QUOTE:
                     if (
                         state != ST_OBJ_FIRST
@@ -987,7 +987,7 @@ struct JsonReader[origin: ImmOrigin](Movable):
                         if non_ascii_before != 0 or utf8_state != 0:
                             var end_vec = W(0x20)
                             for k in range(off + 1):
-                                end_vec[k] = ptr[unsafe_offset=i + k]
+                                end_vec[k] = ptr.unsafe_offset(i + k)[]
                             utf8_check_64_state(end_vec, utf8_state, utf8_err)
                             if utf8_err != 0 or (utf8_state >> 24) != 0:
                                 raise self.error_at(
@@ -1036,7 +1036,7 @@ struct JsonReader[origin: ImmOrigin](Movable):
                                 ptr.unsafe_load[width=4, alignment=1](pos)
                             )
                             == _WORD_FALS
-                            and ptr[unsafe_offset=pos + 4] == UInt8(0x65)
+                            and ptr.unsafe_offset(pos + 4)[] == UInt8(0x65)
                         ):
                             end_p = pos + 5
                         else:
@@ -1055,14 +1055,14 @@ struct JsonReader[origin: ImmOrigin](Movable):
                     elif c >= UInt8(ord("1")) and c <= UInt8(ord("9")):
                         var p = pos + 1
                         while p < n:
-                            var d = ptr[unsafe_offset=p]
+                            var d = ptr.unsafe_offset(p)[]
                             if d < UInt8(ord("0")) or d > UInt8(ord("9")):
                                 break
                             p += 1
                         if p < n and (
-                            ptr[unsafe_offset=p] == UInt8(ord("."))
-                            or ptr[unsafe_offset=p] == UInt8(ord("e"))
-                            or ptr[unsafe_offset=p] == UInt8(ord("E"))
+                            ptr.unsafe_offset(p)[] == UInt8(ord("."))
+                            or ptr.unsafe_offset(p)[] == UInt8(ord("e"))
+                            or ptr.unsafe_offset(p)[] == UInt8(ord("E"))
                         ):
                             var tok = scan_number(self.data, pos, n)
                             if tok.kind == NUM_INVALID:
@@ -1080,7 +1080,7 @@ struct JsonReader[origin: ImmOrigin](Movable):
                             raise self.error_at("invalid number", tok.end)
                         end_p = tok.end
                     if end_p < n:
-                        var delim = ptr[unsafe_offset=end_p]
+                        var delim = ptr.unsafe_offset(end_p)[]
                         if not (
                             delim == UInt8(0x20)
                             or delim == UInt8(0x0A)

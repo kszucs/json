@@ -44,7 +44,7 @@ def popcount_kernel(
     var gid = Int(block_dim.x) * Int(block_idx.x) + Int(thread_idx.x)
     if gid >= Int(num_words):
         return
-    popcounts[unsafe_offset=gid] = popcount_fast(bitmap[unsafe_offset=gid])
+    popcounts.unsafe_offset(gid)[] = popcount_fast(bitmap.unsafe_offset(gid)[])
 
 
 # ===== Kernel 2: Parallel block-local exclusive prefix sum =====
@@ -73,21 +73,21 @@ def prefix_sum_kernel(
 
     var val: UInt32 = 0
     if gid < Int(num_elements):
-        val = input_data[unsafe_offset=gid]
+        val = input_data.unsafe_offset(gid)[]
 
     var prefix = block.prefix_sum[exclusive=True, block_size=BLOCK_SIZE_OPT](
         val
     )
 
     if gid < Int(num_elements):
-        output_prefix[unsafe_offset=gid] = prefix
+        output_prefix.unsafe_offset(gid)[] = prefix
 
     # Last active thread in this block writes the block total.
     var block_end = min((bid + 1) * Int(block_dim.x), Int(num_elements))
     var last_in_block = block_end - 1 - bid * Int(block_dim.x)
 
     if tid == last_in_block:
-        block_totals[unsafe_offset=bid] = prefix + val
+        block_totals.unsafe_offset(bid)[] = prefix + val
 
 
 # ===== Kernel 3: Add block offsets to prefix sums =====
@@ -111,9 +111,9 @@ def add_block_offsets_kernel(
 
     # Skip first block (offset is 0)
     if block_id > 0:
-        prefix_sums[unsafe_offset=gid] = (
-            prefix_sums[unsafe_offset=gid]
-            + block_offsets[unsafe_offset=block_id]
+        prefix_sums.unsafe_offset(gid)[] = (
+            prefix_sums.unsafe_offset(gid)[]
+            + block_offsets.unsafe_offset(block_id)[]
         )
 
 
@@ -257,7 +257,7 @@ def extract_positions_gpu_lean(
         )
         ctx.enqueue_copy(h_block_totals, d_block_totals)
         ctx.synchronize()
-        total_count = Int(h_block_totals.unsafe_ptr()[unsafe_offset=0])
+        total_count = Int(h_block_totals.unsafe_ptr()[])
     else:
         var d_block_prefix = ctx.enqueue_create_buffer[DType.uint32](num_blocks)
         d_block_prefix.enqueue_fill(0)
@@ -288,8 +288,8 @@ def extract_positions_gpu_lean(
         ctx.enqueue_copy(h_block_prefix, d_block_prefix)
         ctx.synchronize()
         total_count = Int(
-            h_block_prefix.unsafe_ptr()[unsafe_offset=num_blocks - 1]
-        ) + Int(h_block_totals.unsafe_ptr()[unsafe_offset=num_blocks - 1])
+            h_block_prefix.unsafe_ptr().unsafe_offset(num_blocks - 1)[]
+        ) + Int(h_block_totals.unsafe_ptr().unsafe_offset(num_blocks - 1)[])
 
     if total_count == 0:
         return List[Int32]()
@@ -345,19 +345,19 @@ def scatter_positions_lean_kernel(
     if gid >= Int(num_words):
         return
 
-    var bits = bitmap[unsafe_offset=gid]
+    var bits = bitmap.unsafe_offset(gid)[]
     if bits == 0:
         return
 
     var base_pos = gid * 32
-    var write_idx = Int(prefix_offsets[unsafe_offset=gid])
+    var write_idx = Int(prefix_offsets.unsafe_offset(gid)[])
 
     while bits != 0:
         var tz = _ctz32_gpu(bits)
         var pos = base_pos + Int(tz)
 
         if pos < Int(max_byte_pos):
-            output_positions[unsafe_offset=write_idx] = Int32(pos)
+            output_positions.unsafe_offset(write_idx)[] = Int32(pos)
             write_idx += 1
 
         bits = bits & (bits - 1)

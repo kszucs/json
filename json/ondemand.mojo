@@ -106,7 +106,7 @@ def _bytes_eq(
 def _has_backslash(data: Span[UInt8, _], start: Int, end: Int) -> Bool:
     var ptr = data.unsafe_ptr()
     for i in range(start, end):
-        if ptr[unsafe_offset=i] == UInt8(ord("\\")):
+        if ptr.unsafe_offset(i)[] == UInt8(ord("\\")):
             return True
     return False
 
@@ -144,17 +144,17 @@ def _read_indexed_key(
         raise parse_error("expected object key", data, len(data))
     var ptr = data.unsafe_ptr()
     var pos_ptr = positions.unsafe_ptr()
-    var raw_k = pos_ptr[unsafe_offset=pos_idx]
+    var raw_k = pos_ptr.unsafe_offset(pos_idx)[]
     var k_open = Int(raw_k & POS_OFFSET_MASK)
-    if ptr[unsafe_offset=k_open] != UInt8(ord('"')):
+    if ptr.unsafe_offset(k_open)[] != UInt8(ord('"')):
         raise parse_error("expected string key", data, k_open)
-    var k_close = Int(pos_ptr[unsafe_offset=pos_idx + 1])
+    var k_close = Int(pos_ptr.unsafe_offset(pos_idx + 1)[])
     pos_idx += 2
 
     if pos_idx >= npos:
         raise parse_error("expected ':' after object key", data, len(data))
-    var colon_off = Int(pos_ptr[unsafe_offset=pos_idx] & POS_OFFSET_MASK)
-    if ptr[unsafe_offset=colon_off] != UInt8(ord(":")):
+    var colon_off = Int(pos_ptr.unsafe_offset(pos_idx)[] & POS_OFFSET_MASK)
+    if ptr.unsafe_offset(colon_off)[] != UInt8(ord(":")):
         raise parse_error("expected ':' after object key", data, colon_off)
     pos_idx += 1
     if pos_idx >= npos:
@@ -186,19 +186,17 @@ def _skip_indexed_container(
     var idx = start_idx + 1
 
     while idx < npos:
-        var b = ptr[
-            unsafe_offset=Int(pos_ptr[unsafe_offset=idx] & POS_OFFSET_MASK)
-        ]
+        var b = ptr.unsafe_offset(Int(pos_ptr.unsafe_offset(idx)[] & POS_OFFSET_MASK))[]
         idx += 1
         brace_d += Int(b == UInt8(ord("{"))) - Int(b == UInt8(ord("}")))
         brack_d += Int(b == UInt8(ord("["))) - Int(b == UInt8(ord("]")))
         if (brace_d | brack_d) <= 0:
             if brace_d == 0 and brack_d == 0:
                 return idx
-            var err_off = Int(pos_ptr[unsafe_offset=idx - 1] & POS_OFFSET_MASK)
+            var err_off = Int(pos_ptr.unsafe_offset(idx - 1)[] & POS_OFFSET_MASK)
             raise parse_error("mismatched closing delimiter", data, err_off)
 
-    var start_off = Int(pos_ptr[unsafe_offset=start_idx] & POS_OFFSET_MASK)
+    var start_off = Int(pos_ptr.unsafe_offset(start_idx)[] & POS_OFFSET_MASK)
     raise parse_error("unterminated container", data, start_off)
 
 
@@ -215,8 +213,8 @@ def _skip_indexed_value(
         raise parse_error("unexpected end of input", data, len(data))
     var ptr = data.unsafe_ptr()
     var pos_ptr = positions.unsafe_ptr()
-    var off = Int(pos_ptr[unsafe_offset=start_idx] & POS_OFFSET_MASK)
-    var c = ptr[unsafe_offset=off]
+    var off = Int(pos_ptr.unsafe_offset(start_idx)[] & POS_OFFSET_MASK)
+    var c = ptr.unsafe_offset(off)[]
     if c == UInt8(ord('"')):
         return start_idx + 2
     if c == UInt8(ord("{")) or c == UInt8(ord("[")):
@@ -244,8 +242,8 @@ def _next_indexed_member(
         raise parse_error("unterminated object", data, len(data))
     var ptr = data.unsafe_ptr()
     var pos_ptr = positions.unsafe_ptr()
-    var off = Int(pos_ptr[unsafe_offset=pos_idx] & POS_OFFSET_MASK)
-    var b = ptr[unsafe_offset=off]
+    var off = Int(pos_ptr.unsafe_offset(pos_idx)[] & POS_OFFSET_MASK)
+    var b = ptr.unsafe_offset(off)[]
     if first:
         if b == UInt8(ord("}")):
             pos_idx += 1
@@ -261,8 +259,8 @@ def _next_indexed_member(
     pos_idx += 1
     if pos_idx >= npos:
         raise parse_error("trailing comma in object", data, off)
-    var next_off = Int(pos_ptr[unsafe_offset=pos_idx] & POS_OFFSET_MASK)
-    if ptr[unsafe_offset=next_off] == UInt8(ord("}")):
+    var next_off = Int(pos_ptr.unsafe_offset(pos_idx)[] & POS_OFFSET_MASK)
+    if ptr.unsafe_offset(next_off)[] == UInt8(ord("}")):
         raise parse_error("trailing comma in object", data, off)
     return True
 
@@ -280,8 +278,8 @@ def _next_indexed_element(
         raise parse_error("unterminated array", data, len(data))
     var ptr = data.unsafe_ptr()
     var pos_ptr = positions.unsafe_ptr()
-    var off = Int(pos_ptr[unsafe_offset=pos_idx] & POS_OFFSET_MASK)
-    var b = ptr[unsafe_offset=off]
+    var off = Int(pos_ptr.unsafe_offset(pos_idx)[] & POS_OFFSET_MASK)
+    var b = ptr.unsafe_offset(off)[]
     if first:
         if b == UInt8(ord("]")):
             pos_idx += 1
@@ -297,8 +295,8 @@ def _next_indexed_element(
     pos_idx += 1
     if pos_idx >= npos:
         raise parse_error("trailing comma in array", data, off)
-    var next_off = Int(pos_ptr[unsafe_offset=pos_idx] & POS_OFFSET_MASK)
-    var nb = ptr[unsafe_offset=next_off]
+    var next_off = Int(pos_ptr.unsafe_offset(pos_idx)[] & POS_OFFSET_MASK)
+    var nb = ptr.unsafe_offset(next_off)[]
     if nb == UInt8(ord("]")):
         raise parse_error("trailing comma in array", data, off)
     if nb == UInt8(ord(",")):
@@ -889,7 +887,7 @@ struct OnDemandValue[origin: ImmOrigin, idx_origin: ImmOrigin](
     def _byte_start(self) -> Int:
         if self._pos_idx < len(self._positions):
             return Int(
-                self._positions.unsafe_ptr()[unsafe_offset=self._pos_idx]
+                self._positions.unsafe_ptr().unsafe_offset(self._pos_idx)[]
                 & POS_OFFSET_MASK
             )
         return len(self._data)
@@ -898,7 +896,7 @@ struct OnDemandValue[origin: ImmOrigin, idx_origin: ImmOrigin](
     def _first_byte(self) -> UInt8:
         var off = self._byte_start()
         if off < len(self._data):
-            return self._data.unsafe_ptr()[unsafe_offset=off]
+            return self._data.unsafe_ptr().unsafe_offset(off)[]
         return UInt8(0)
 
     @always_inline
@@ -940,11 +938,11 @@ struct OnDemandValue[origin: ImmOrigin, idx_origin: ImmOrigin](
         if self._pos_idx >= len(self._positions):
             raise parse_error("expected a string", self._data, len(self._data))
         var pos_ptr = self._positions.unsafe_ptr()
-        var raw_pos = pos_ptr[unsafe_offset=self._pos_idx]
+        var raw_pos = pos_ptr.unsafe_offset(self._pos_idx)[]
         var off = Int(raw_pos & POS_OFFSET_MASK)
-        if self._data.unsafe_ptr()[unsafe_offset=off] != UInt8(ord('"')):
+        if self._data.unsafe_ptr().unsafe_offset(off)[] != UInt8(ord('"')):
             raise parse_error("expected a string", self._data, off)
-        var close_off = Int(pos_ptr[unsafe_offset=self._pos_idx + 1])
+        var close_off = Int(pos_ptr.unsafe_offset(self._pos_idx + 1)[])
         var has_esc = (
             (raw_pos & POS_HAS_ESCAPE) != 0
         ) if self._has_escape_flags else _has_backslash(
@@ -969,13 +967,13 @@ struct OnDemandValue[origin: ImmOrigin, idx_origin: ImmOrigin](
         self._check_stage1()
         if self._pos_idx < len(self._positions) and self._has_escape_flags:
             var pos_ptr = self._positions.unsafe_ptr()
-            var raw_pos = pos_ptr[unsafe_offset=self._pos_idx]
+            var raw_pos = pos_ptr.unsafe_offset(self._pos_idx)[]
             var off = Int(raw_pos & POS_OFFSET_MASK)
             if (
-                self._data.unsafe_ptr()[unsafe_offset=off] == UInt8(ord('"'))
+                self._data.unsafe_ptr().unsafe_offset(off)[] == UInt8(ord('"'))
                 and (raw_pos & POS_HAS_ESCAPE) == 0
             ):
-                var close_off = Int(pos_ptr[unsafe_offset=self._pos_idx + 1])
+                var close_off = Int(pos_ptr.unsafe_offset(self._pos_idx + 1)[])
                 return String(unsafe_from_utf8=self._data[off + 1 : close_off])
         var r = JsonReader[Self.origin](self._data)
         r.pos = self._byte_start()
@@ -1036,17 +1034,17 @@ struct OnDemandValue[origin: ImmOrigin, idx_origin: ImmOrigin](
                 "unexpected end of input", self._data, len(self._data)
             )
         var pos_ptr = self._positions.unsafe_ptr()
-        var off = Int(pos_ptr[unsafe_offset=self._pos_idx] & POS_OFFSET_MASK)
-        var c = self._data.unsafe_ptr()[unsafe_offset=off]
+        var off = Int(pos_ptr.unsafe_offset(self._pos_idx)[] & POS_OFFSET_MASK)
+        var c = self._data.unsafe_ptr().unsafe_offset(off)[]
         if c == UInt8(ord('"')):
-            var close_off = Int(pos_ptr[unsafe_offset=self._pos_idx + 1])
+            var close_off = Int(pos_ptr.unsafe_offset(self._pos_idx + 1)[])
             return self._data[off : close_off + 1]
         if c == UInt8(ord("{")) or c == UInt8(ord("[")):
             var after_idx = _skip_indexed_container(
                 self._data, self._positions, self._pos_idx, c
             )
             var end_off = (
-                Int(pos_ptr[unsafe_offset=after_idx - 1] & POS_OFFSET_MASK) + 1
+                Int(pos_ptr.unsafe_offset(after_idx - 1)[] & POS_OFFSET_MASK) + 1
             )
             return self._data[off:end_off]
         var r = JsonReader[Self.origin](self._data)
@@ -1060,10 +1058,10 @@ struct OnDemandValue[origin: ImmOrigin, idx_origin: ImmOrigin](
         if self._pos_idx >= len(self._positions):
             raise parse_error("expected '{'", self._data, len(self._data))
         var off = Int(
-            self._positions.unsafe_ptr()[unsafe_offset=self._pos_idx]
+            self._positions.unsafe_ptr().unsafe_offset(self._pos_idx)[]
             & POS_OFFSET_MASK
         )
-        if self._data.unsafe_ptr()[unsafe_offset=off] != UInt8(ord("{")):
+        if self._data.unsafe_ptr().unsafe_offset(off)[] != UInt8(ord("{")):
             raise parse_error("expected '{'", self._data, off)
         return OnDemandObject[Self.origin, Self.idx_origin](
             self._data,
@@ -1079,10 +1077,10 @@ struct OnDemandValue[origin: ImmOrigin, idx_origin: ImmOrigin](
         if self._pos_idx >= len(self._positions):
             raise parse_error("expected '['", self._data, len(self._data))
         var off = Int(
-            self._positions.unsafe_ptr()[unsafe_offset=self._pos_idx]
+            self._positions.unsafe_ptr().unsafe_offset(self._pos_idx)[]
             & POS_OFFSET_MASK
         )
-        if self._data.unsafe_ptr()[unsafe_offset=off] != UInt8(ord("[")):
+        if self._data.unsafe_ptr().unsafe_offset(off)[] != UInt8(ord("[")):
             raise parse_error("expected '['", self._data, off)
         return OnDemandArray[Self.origin, Self.idx_origin](
             self._data,
@@ -1101,10 +1099,10 @@ struct OnDemandValue[origin: ImmOrigin, idx_origin: ImmOrigin](
         if self._pos_idx >= len(self._positions):
             raise parse_error("expected '{'", self._data, len(self._data))
         var off = Int(
-            self._positions.unsafe_ptr()[unsafe_offset=self._pos_idx]
+            self._positions.unsafe_ptr().unsafe_offset(self._pos_idx)[]
             & POS_OFFSET_MASK
         )
-        if self._data.unsafe_ptr()[unsafe_offset=off] != UInt8(ord("{")):
+        if self._data.unsafe_ptr().unsafe_offset(off)[] != UInt8(ord("{")):
             raise parse_error("expected '{'", self._data, off)
         var wanted = key.as_bytes()
         var cur_idx = self._pos_idx + 1
@@ -1170,10 +1168,10 @@ struct OnDemandValue[origin: ImmOrigin, idx_origin: ImmOrigin](
                 )
             return None
         var off = Int(
-            self._positions.unsafe_ptr()[unsafe_offset=self._pos_idx]
+            self._positions.unsafe_ptr().unsafe_offset(self._pos_idx)[]
             & POS_OFFSET_MASK
         )
-        var c = self._data.unsafe_ptr()[unsafe_offset=off]
+        var c = self._data.unsafe_ptr().unsafe_offset(off)[]
         if c == UInt8(ord("{")):
             var wanted = token.as_bytes()
             var cur_idx = self._pos_idx + 1
@@ -1672,16 +1670,14 @@ struct OnDemandNDJSONIter[origin: ImmOrigin](Copyable, Iterator, Movable):
         var i = self._pos
         while i < n:
             var line_start = i
-            while i < n and ptr[unsafe_offset=i] != UInt8(0x0A):
+            while i < n and ptr.unsafe_offset(i)[] != UInt8(0x0A):
                 i += 1
             var line_end = i
             var next_pos = i + 1 if i < n else n
-            if line_end > line_start and ptr[
-                unsafe_offset=line_end - 1
-            ] == UInt8(0x0D):
+            if line_end > line_start and ptr.unsafe_offset(line_end - 1)[] == UInt8(0x0D):
                 line_end -= 1
             var j = line_start
-            while j < line_end and is_ws(ptr[unsafe_offset=j]):
+            while j < line_end and is_ws(ptr.unsafe_offset(j)[]):
                 j += 1
             if j < line_end:
                 return (line_start, line_end, next_pos)
